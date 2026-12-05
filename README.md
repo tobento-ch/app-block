@@ -140,9 +140,16 @@ use Tobento\App\Block\Editable;
 use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\Factory;
 use Tobento\App\Block\Editor\EditorFactory;
+use Tobento\App\Language\ContentLanguagesInterface;
 
 'editors' => [
-    'default' => static function (EditorFactory $factory): EditorInterface {
+    'default' => static function (
+        EditorFactory $factory,
+        ContentLanguagesInterface $languages,
+    ): EditorInterface {
+        // The languages the blocks are written in:
+        $factory = $factory->withLanguages($languages);
+        
         $factory->addEditableBlocks([
             'hero' => Editable\Hero::class,
             'text' => Editable\Text::class,
@@ -196,6 +203,10 @@ $factory = $factory->withLanguages($languages); // LanguagesInterface
 $blockFactory = $factory->blockFactory()->withViewNamespace('mail');
 $factory = $factory->withBlockFactory($blockFactory);
 ```
+
+**Editor Languages**
+
+The editor languages are the languages the blocks are written in. Without setting them using the ```withLanguages``` method, the editor has English only. The editors of the [Block Config](#block-config) use the [content languages](https://github.com/tobento-ch/app-language#content-languages), which are the languages of the app, or the languages of the content area if defined, e.g. in a backend app editing the content of another app. The current language of the languages is the language the editor displays the blocks in.
 
 You may check out the [App Language](https://github.com/tobento-ch/app-language) to learn more about languages.
 
@@ -271,9 +282,16 @@ use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\Factory;
 use Tobento\App\Block\Editor\EditorFactory;
 use Tobento\App\Block\Mail\MailEditorFactory;
+use Tobento\App\Language\ContentLanguagesInterface;
 
 'editors' => [
-    'mail' => static function (MailEditorFactory $factory): EditorInterface {
+    'mail' => static function (
+        MailEditorFactory $factory,
+        ContentLanguagesInterface $languages,
+    ): EditorInterface {
+        // The languages the blocks are written in:
+        $factory = $factory->withLanguages($languages);
+        
         $factory->addEditableBlocks([
             'hero' => Editable\Hero::class,
             'text' => Editable\Text::class,
