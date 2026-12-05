@@ -21,8 +21,8 @@ use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\Factory;
 use Tobento\App\Block\Mail\MailEditorFactory;
 use Tobento\App\Block\Routing\BlockEditorRoutes;
+use Tobento\App\Language\ContentLanguagesInterface;
 use Tobento\Service\Database\DatabasesInterface;
-use Tobento\Service\Language\AreaLanguagesInterface;
 
 return [
 
@@ -52,13 +52,12 @@ return [
     'editors' => [
         'default' => static function (
             EditorFactory $factory,
-            AreaLanguagesInterface $areaLanguages,
+            ContentLanguagesInterface $languages,
             EditableOptionsInterface $editableOptions,
         ): EditorInterface {
             
-            if ($areaLanguages->has('resources')) {
-                $factory = $factory->withLanguages($areaLanguages->get('resources'));
-            }
+            // The languages the blocks are written in:
+            $factory = $factory->withLanguages($languages);
             
             $factory->addEditableBlocks([
                 'downloads' => new Editable\Downloads(
@@ -93,13 +92,12 @@ return [
         
         'mail' => static function (
             MailEditorFactory $factory,
-            AreaLanguagesInterface $areaLanguages,
+            ContentLanguagesInterface $languages,
             EditableOptionsInterface $editableOptions,
         ): EditorInterface {
             
-            if ($areaLanguages->has('resources')) {
-                $factory = $factory->withLanguages($areaLanguages->get('resources'));
-            }
+            // The languages the blocks are written in:
+            $factory = $factory->withLanguages($languages);
             
             $factory = $factory->addEditableBlocks([
                 'downloads' => new Editable\Downloads(
