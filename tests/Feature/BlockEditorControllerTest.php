@@ -177,12 +177,12 @@ class BlockEditorControllerTest extends \Tobento\App\Crud\Testing\AbstractCrudTe
             ->assertJson(fn (AssertableJson $json) =>
                 $json
                     ->has(key: 'status', value: 422)
-                    ->has(key: 'messages.0.message', value: 'The locale must be one of en.')
-                    ->has(key: 'messages.1.message', value: 'The resource_id contains forbidden HTML code.')
-                    ->has(key: 'messages.2.message', value: 'The resource_group contains forbidden HTML code.')
-                    ->has(key: 'messages.3.message', value: 'The position contains forbidden HTML code.')
-                    ->has(key: 'messages.4.message', value: 'The sortorder must be at least 0.')
-                    ->has(key: 'messages.5.message', value: 'The status must only contain letters [a-zA-Z]')
+                    ->has(key: 'messages.0.message', value: 'The Locale must be one of en.')
+                    ->has(key: 'messages.1.message', value: 'The Resource_id contains forbidden HTML code.')
+                    ->has(key: 'messages.2.message', value: 'The Resource_group contains forbidden HTML code.')
+                    ->has(key: 'messages.3.message', value: 'The Position contains forbidden HTML code.')
+                    ->has(key: 'messages.4.message', value: 'The Sortorder must be at least 0.')
+                    ->has(key: 'messages.5.message', value: 'The Status must only contain letters [a-zA-Z]')
             );
         
         $this->assertNull($this->getCrudRepository()->findById(1));
@@ -385,11 +385,11 @@ class BlockEditorControllerTest extends \Tobento\App\Crud\Testing\AbstractCrudTe
             ->assertJson(fn (AssertableJson $json) =>
                 $json
                     ->has(key: 'status', value: 422)
-                    ->has(key: 'messages.0.message', value: 'The locale must be one of en.')
-                    ->has(key: 'messages.1.message', value: 'The resource_group contains forbidden HTML code.')
-                    ->has(key: 'messages.2.message', value: 'The position contains forbidden HTML code.')
-                    ->has(key: 'messages.3.message', value: 'The sortorder must be at least 0.')
-                    ->has(key: 'messages.4.message', value: 'The status must only contain letters [a-zA-Z]')
+                    ->has(key: 'messages.0.message', value: 'The Locale must be one of en.')
+                    ->has(key: 'messages.1.message', value: 'The Resource_group contains forbidden HTML code.')
+                    ->has(key: 'messages.2.message', value: 'The Position contains forbidden HTML code.')
+                    ->has(key: 'messages.3.message', value: 'The Sortorder must be at least 0.')
+                    ->has(key: 'messages.4.message', value: 'The Status must only contain letters [a-zA-Z]')
             );
     }
     
