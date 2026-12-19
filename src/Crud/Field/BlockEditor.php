@@ -15,15 +15,13 @@ namespace Tobento\App\Block\Crud\Field;
 
 use JsonException;
 use Throwable;
-use Tobento\App\AppInterface;
-use Tobento\App\Block\Controller\BlockEditorController;
+use Tobento\App\Block\BlockCopierInterface;
+use Tobento\App\Block\BlockEntityInterface;
+use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\EditorsInterface;
 use Tobento\App\Crud\Action\ActionInterface;
 use Tobento\App\Crud\Field\AbstractField;
 use Tobento\App\Crud\Input\InputInterface;
-use Tobento\Service\Requester\Requester;
-use Tobento\Service\Requester\RequesterInterface;
-use Tobento\Service\Responser\ResponserInterface;
 use Tobento\Service\View\ViewInterface;
 
 /**
@@ -32,6 +30,7 @@ use Tobento\Service\View\ViewInterface;
 class BlockEditor extends AbstractField
 {
     use \Tobento\App\Logging\LoggerTrait;
+    use CreatesUneditableBlocks;
     
     /**
      * @var string
@@ -59,7 +58,7 @@ class BlockEditor extends AbstractField
         $this->process('create', [$this, 'processCreate']);
         $this->process('edit', [$this, 'processEdit']);
         $this->process('copy', [$this, 'processCopy']);
-        //$this->process('show', [$this, 'processShowAction']);
+        $this->process('show', [$this, 'processShowBlocks']);
         $this->process('store|update', [$this, 'processSave']);
         $this->process('delete', [$this, 'processDelete']);
         $this->configure();
@@ -117,28 +116,8 @@ class BlockEditor extends AbstractField
         $editor = $editors->get($field->getEditorName());
         $attributes = $field->getAttributes();
         
-        // Restore block IDs from input (after validation error e.g.)
-        try {
-            $inputBlocks = json_decode($action->getInput()->get($field->name(), ''), true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException $e) {
-            $inputBlocks = [];
-        }
-        
-        $ids = [];
-        
-        foreach($inputBlocks as $inputBlock) {
-            if (isset($inputBlock['id']) && is_numeric($inputBlock['id'])) {
-                $ids[] = (string) $inputBlock['id'];
-            }
-        }
-        
-        $blocks = [];
-        
-        if (!empty($ids)) {
-            /** @var \Tobento\Service\Storage\ItemsInterface $items */
-            $items = $editor->getBlockRepository()->findByIds(...$ids);
-            $blocks = $items->all();
-        }
+        // Restore the blocks from the input, after a validation error e.g.:
+        $blocks = $this->findInputBlocks($action, $field, $editor);
         
         usort($blocks, fn($a, $b) => $a->sortorder() <=> $b->sortorder());
         
@@ -173,10 +152,16 @@ class BlockEditor extends AbstractField
     ): void {
         $editor = $editors->get($field->getEditorName());
         $attributes = $field->getAttributes();
-        $blocks = $field->entity()->get($field->name(), []);
         
-        foreach($blocks as $index => $block) {
-            $blocks[$index] = $editor->getBlockRepository()->createEntity($block);
+        if ($action->getInput()->has($field->name())) {
+            // Restore the blocks from the input, after a validation error e.g.:
+            $blocks = $this->findInputBlocks($action, $field, $editor);
+        } else {
+            $blocks = $field->entity()->get($field->name(), []);
+            
+            foreach($blocks as $index => $block) {
+                $blocks[$index] = $editor->getBlockRepository()->createEntity($block);
+            }
         }
         
         usort($blocks, fn($a, $b) => $a->sortorder() <=> $b->sortorder());
@@ -201,6 +186,8 @@ class BlockEditor extends AbstractField
      * @param ActionInterface $action
      * @param BlockEditor $field
      * @param ViewInterface $view
+     * @param EditorsInterface $editors
+     * @param BlockCopierInterface $copier
      * @return void
      * @psalm-suppress UndefinedInterfaceMethod
      */
@@ -209,85 +196,28 @@ class BlockEditor extends AbstractField
         BlockEditor $field,
         ViewInterface $view,
         EditorsInterface $editors,
+        BlockCopierInterface $copier,
     ): void {
         $editor = $editors->get($field->getEditorName());
         $attributes = $field->getAttributes();
-        $repo = $editor->getBlockRepository();
         
         // 1. Try restoring from hidden input (after validation error)
-        try {
-            $inputBlocks = json_decode($action->getInput()->get($field->name(), ''), true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException $e) {
-            $inputBlocks = [];
-        }
-
-        $ids = [];
-
-        foreach ($inputBlocks as $inputBlock) {
-            if (isset($inputBlock['id']) && is_numeric($inputBlock['id'])) {
-                $ids[] = (string) $inputBlock['id'];
-            }
-        }
-
-        $blocks = [];
-
-        if (!empty($ids)) {
-            // 2. Restore blocks from DB (safe, validated)
-            /** @var \Tobento\Service\Storage\ItemsInterface $items */
-            $items = $repo->findByIds(...$ids);
-            $blocks = $items->all();
+        if ($action->getInput()->has($field->name())) {
+            $blocks = $this->findInputBlocks($action, $field, $editor);
         } else {
-            // 3. First load copy original blocks into new pending blocks
+            // 2. First load copy original blocks into new pending blocks
             $originalBlocks = $field->entity()->get($field->name(), []);
             
-            $container = $action->container();
-            $app = $container->get(AppInterface::class);
-            $requester = $container->get(RequesterInterface::class);
-            $responser = $container->get(ResponserInterface::class);
-
-            $blockEditorController = $app->make(BlockEditorController::class, [
-                'requester' => new Requester(
-                    $requester->request()->withQueryParams(['editor' => $editor->name()])
-                ),
-            ]);
-
-            foreach ($originalBlocks as $block) {
-
-                unset($block['id'], $block['created_at']);
-                $block['status'] = 'pending';
-                
-                // Create a fake request for the block
-                $request = $requester->request()
-                    ->withMethod('POST')
-                    ->withParsedBody(['block' => $block]);
-                
-                // Call the storeBlock() action
-                try {
-                    $response = $app->call(
-                        [$blockEditorController, 'storeBlock'],
-                        [
-                            'requester' => new Requester($request),
-                            'responser' => $responser,
-                        ]
-                    );
-                    
-                    // Extract the created block from the JSON response
-                    $payload = json_decode((string)$response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-                    $blocks[] = $editor->getBlockRepository()->createEntity($payload['block']);
-                } catch (Throwable $e) {
-                    $this->getLogger()->error(
-                        message: 'Failed to copy block',
-                        context: ['block' => $block, 'exception' => $e],
-                    );
-                    continue;
-                }
-            }
+            $blocks = $copier->copy(
+                editor: $editor,
+                blocks: is_array($originalBlocks) ? $originalBlocks : [],
+            )->all();
         }
 
-        // 4. Sort blocks for consistent UI
+        // 3. Sort blocks for consistent UI
         usort($blocks, fn($a, $b) => $a->sortorder() <=> $b->sortorder());
 
-        // 5. Render editor
+        // 4. Render editor
         $field->html($view->render(
             view: 'block/crud/field/block-editor',
             data: [
@@ -298,6 +228,40 @@ class BlockEditor extends AbstractField
                 'editor' => $editor,
                 'owner' => $field->getBlocksOwner(),
                 'blocks' => $blocks,
+            ],
+        ));
+    }
+    
+    /**
+     * Processes the show action, rendering the stored blocks read-only.
+     *
+     * @param ActionInterface $action
+     * @param BlockEditor $field
+     * @param ViewInterface $view
+     * @param EditorsInterface $editors
+     * @return void
+     */
+    public function processShowBlocks(
+        ActionInterface $action,
+        BlockEditor $field,
+        ViewInterface $view,
+        EditorsInterface $editors,
+    ): void {
+        $editor = $editors->get($field->getEditorName());
+        $storedBlocks = $field->entity()->get($field->name(), []);
+        $entities = [];
+        
+        foreach (is_array($storedBlocks) ? $storedBlocks : [] as $block) {
+            if (is_array($block)) {
+                $entities[] = $editor->getBlockRepository()->createEntity($block);
+            }
+        }
+        
+        $field->html($view->render(
+            view: 'block/crud/field/show/block-editor',
+            data: [
+                'field' => $field,
+                'blocks' => $this->createUneditableBlocks($editor, $entities),
             ],
         ));
     }
@@ -318,6 +282,7 @@ class BlockEditor extends AbstractField
         EditorsInterface $editors,
     ): void {
         $editor = $editors->get($field->getEditorName());
+        $hasInput = $input->has($field->name());
         
         try {
             $inputBlocks = json_decode($input->get($field->name(), ''), true, 512, JSON_THROW_ON_ERROR);
@@ -350,7 +315,63 @@ class BlockEditor extends AbstractField
             }
         }
         
+        // Set the blocks of the entity no longer in the input pending, so they get purged,
+        // e.g. blocks removed in the form or the old blocks of an entity getting copied blocks:
+        if ($hasInput) {
+            $inputIds = array_column($updatedBlocks, 'id');
+            $entityBlocks = $field->entity()->get($field->name(), []);
+            
+            foreach (is_array($entityBlocks) ? $entityBlocks : [] as $block) {
+                $blockId = is_array($block) ? ($block['id'] ?? null) : null;
+                
+                if (!is_numeric($blockId) || in_array($blockId, $inputIds)) {
+                    continue;
+                }
+                
+                try {
+                    $editor->getBlockRepository()->updateById(id: (string)$blockId, attributes: [
+                        'status' => 'pending',
+                    ]);
+                } catch (Throwable $e) {
+                    //
+                }
+            }
+        }
+        
         $input->set($field->name(), $updatedBlocks);
+    }
+    
+    /**
+     * Returns the blocks of the block ids in the input, e.g. to restore them after a validation error.
+     *
+     * @param ActionInterface $action
+     * @param BlockEditor $field
+     * @param EditorInterface $editor
+     * @return array<int, BlockEntityInterface>
+     */
+    protected function findInputBlocks(ActionInterface $action, BlockEditor $field, EditorInterface $editor): array
+    {
+        try {
+            $inputBlocks = json_decode($action->getInput()->get($field->name(), ''), true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            $inputBlocks = [];
+        }
+        
+        $ids = [];
+        
+        foreach(is_array($inputBlocks) ? $inputBlocks : [] as $inputBlock) {
+            if (isset($inputBlock['id']) && is_numeric($inputBlock['id'])) {
+                $ids[] = (string) $inputBlock['id'];
+            }
+        }
+        
+        if (empty($ids)) {
+            return [];
+        }
+        
+        /** @var \Tobento\Service\Storage\ItemsInterface $items */
+        $items = $editor->getBlockRepository()->findByIds(...$ids);
+        return $items->all();
     }
     
     /**
