@@ -29,10 +29,11 @@ interface BlockRepositoryInterface extends RepositoryInterface
     public function createEntity(array $entity): BlockEntityInterface;
     
     /**
-     * Returns the found entities using by the given resource.
+     * Returns the blocks of the given resource, including the shared blocks (empty resource id),
+     * e.g. $repository->findAllByResource($resource)->withoutPending().
      *
      * @param ResourceInterface $resource
-     * @return iterable<object>
+     * @return BlockEntitiesInterface
      */
-    public function findAllByResource(ResourceInterface $resource): iterable;
+    public function findAllByResource(ResourceInterface $resource): BlockEntitiesInterface;
 }
