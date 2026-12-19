@@ -36,8 +36,9 @@ class BlockStorageRepository extends StorageRepository implements BlockRepositor
             new Column\Text('type'),
             new Column\Text('editor')->type(length: 100, nullable: false),
             new Column\Text('owner')->type(length: 100),
-            new Column\Text('resource_id'),
-            new Column\Text('resource_group'),
+            // Indexed, as the blocks are found by resource on every page with blocks:
+            new Column\Text('resource_id')->type(index: ['name' => 'resource_id_index']),
+            new Column\Text('resource_group')->type(index: ['name' => 'resource_group_index']),
             new Column\Text('status')->type(length: 100),
             new Column\Text('locale')->type(length: 5),
             new Column\Text('position')->type(length: 100),
@@ -63,29 +64,34 @@ class BlockStorageRepository extends StorageRepository implements BlockRepositor
     }
     
     /**
-     * Returns the found entities using by the given resource.
+     * Returns the blocks of the given resource, including the shared blocks (empty resource id),
+     * e.g. $repository->findAllByResource($resource)->withoutPending().
      *
      * @param ResourceInterface $resource
-     * @return iterable<object>
+     * @return BlockEntitiesInterface
      */
-    public function findAllByResource(ResourceInterface $resource): iterable
+    public function findAllByResource(ResourceInterface $resource): BlockEntitiesInterface
     {
         $where = [];
 
         if ($resource->id() === '') {
             $where['resource_id'] = ['=' => $resource->id()];
         } else {
-            $where['resource_id'] = ['=' => $resource->id(), 'or =' => ''];
+            // Grouped, so the other conditions apply to the resource's and the shared blocks:
+            $where[] = ['resource_id' => ['=' => $resource->id(), 'or =' => '']];
         }
         
         $where['resource_group'] = ['=' => $resource->group()];
         
-        return $this->findAll(
+        /** @var iterable<int, BlockEntityInterface> $blocks */
+        $blocks = $this->findAll(
             where: $where,
             orderBy: [
                 'sortorder' => 'ASC',
             ],
             limit: 2000,
         );
+        
+        return new BlockEntities(...$blocks);
     }
 }
