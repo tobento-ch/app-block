@@ -15,6 +15,8 @@ namespace Tobento\App\Block\Test\Feature;
 
 use Symfony\Component\DomCrawler\Crawler;
 use Tobento\App\AppInterface;
+use Tobento\App\Block\BlockEntitiesInterface;
+use Tobento\App\Block\BlockEntityInterface;
 use Tobento\App\Block\BlockRepositoryInterface;
 use Tobento\App\Block\Resource;
 
@@ -66,5 +68,59 @@ class BlockRepositoryTest extends \Tobento\App\Testing\TestCase
         }
         
         $this->assertSame([1, 2, 3], $titles);
+    }
+    
+    public function testFindAllByResourceMethodReturnsBlockEntities()
+    {
+        $app = $this->bootingApp();
+        $repo = $app->get(BlockRepositoryInterface::class);
+        $repo->create(['resource_id' => 'articles:1', 'resource_group' => '']);
+        
+        $blocks = $repo->findAllByResource(new Resource(id: 'articles:1'));
+        
+        $this->assertInstanceof(BlockEntitiesInterface::class, $blocks);
+        $this->assertSame(1, $blocks->count());
+    }
+    
+    public function testFindAllByResourceMethodIncludesSharedBlocks()
+    {
+        $app = $this->bootingApp();
+        $repo = $app->get(BlockRepositoryInterface::class);
+        $repo->create(['resource_id' => 'articles:1', 'resource_group' => '']);
+        $repo->create(['resource_id' => '', 'resource_group' => '']);
+        $repo->create(['resource_id' => 'articles:2', 'resource_group' => '']);
+        
+        $this->assertSame(2, $repo->findAllByResource(new Resource(id: 'articles:1'))->count());
+    }
+    
+    public function testFindAllByResourceMethodAppliesGroupToResourceAndSharedBlocks()
+    {
+        $app = $this->bootingApp();
+        $repo = $app->get(BlockRepositoryInterface::class);
+        $repo->create(['resource_id' => 'articles:1', 'resource_group' => 'main', 'type' => 'resource-main']);
+        $repo->create(['resource_id' => 'articles:1', 'resource_group' => 'other', 'type' => 'resource-other']);
+        $repo->create(['resource_id' => '', 'resource_group' => 'main', 'type' => 'shared-main']);
+        $repo->create(['resource_id' => '', 'resource_group' => 'other', 'type' => 'shared-other']);
+        
+        $types = $repo
+            ->findAllByResource(new Resource(id: 'articles:1', group: 'main'))
+            ->map(fn (BlockEntityInterface $block): string => $block->type());
+        
+        sort($types);
+        
+        $this->assertSame(['resource-main', 'shared-main'], $types);
+    }
+    
+    public function testFindAllByResourceMethodIncludesPendingBlocks()
+    {
+        $app = $this->bootingApp();
+        $repo = $app->get(BlockRepositoryInterface::class);
+        $repo->create(['resource_id' => 'articles:1', 'resource_group' => '', 'status' => 'active']);
+        $repo->create(['resource_id' => 'articles:1', 'resource_group' => '', 'status' => 'pending']);
+        
+        $blocks = $repo->findAllByResource(new Resource(id: 'articles:1'));
+        
+        $this->assertSame(2, $blocks->count());
+        $this->assertSame(1, $blocks->withoutPending()->count());
     }
 }
