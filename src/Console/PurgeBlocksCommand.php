@@ -17,6 +17,7 @@ use Psr\Clock\ClockInterface;
 use Tobento\App\Block\Controller\BlockEditorController;
 use Tobento\App\Block\EditorsInterface;
 use Tobento\App\Crud\ActionProcessorInterface;
+use Tobento\App\Http\Exception\HttpException;
 use Tobento\Service\Console\AbstractCommand;
 use Tobento\Service\Console\InteractorInterface;
 use Tobento\Service\Requester\Requester;
@@ -107,11 +108,18 @@ class PurgeBlocksCommand extends AbstractCommand
                     
                     $io->success(sprintf('Deleted block with the id %s from editor %s', $block->id(), $editorName));
                 } catch (\Throwable $e) {
+                    $message = $e->getMessage();
+                    
+                    // Http exceptions keep their message parameters, replaced when rendered:
+                    if ($e instanceof HttpException) {
+                        $message = strtr($message, $e->messageParams());
+                    }
+                    
                     $io->error(sprintf(
                         'Unable to delete block with the id %s from editor %s: %s',
                         $block->id(),
                         $editorName,
-                        $e->getMessage(),
+                        $message,
                     ));
                 }
             }
