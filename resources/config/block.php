@@ -9,6 +9,8 @@
  * @link        https://www.tobento.ch
  */
 
+use Tobento\App\Block\BlockCopier;
+use Tobento\App\Block\BlockCopierInterface;
 use Tobento\App\Block\BlockEntityFactory;
 use Tobento\App\Block\BlockRepositoryInterface;
 use Tobento\App\Block\BlockStorageRepository;
@@ -167,6 +169,8 @@ return [
         },
         
         \Tobento\App\Block\Block\Option\OptionsFactoryInterface::class => \Tobento\App\Block\Block\Option\OptionsFactory::class,
+        
+        BlockCopierInterface::class => BlockCopier::class,
         
         EditableOptionsInterface::class => static function(): EditableOptionsInterface {
             return new EditableOptions([
