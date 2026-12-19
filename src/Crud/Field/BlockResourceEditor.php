@@ -16,16 +16,14 @@ namespace Tobento\App\Block\Crud\Field;
 use Closure;
 use JsonException;
 use Throwable;
-use Tobento\App\AppInterface;
-use Tobento\App\Block\Controller\BlockEditorController;
+use Tobento\App\Block\BlockCopierInterface;
+use Tobento\App\Block\BlockEntityInterface;
+use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\EditorsInterface;
 use Tobento\App\Block\Resource;
 use Tobento\App\Crud\Action\ActionInterface;
 use Tobento\App\Crud\Field\AbstractField;
 use Tobento\App\Crud\Input\InputInterface;
-use Tobento\Service\Requester\Requester;
-use Tobento\Service\Requester\RequesterInterface;
-use Tobento\Service\Responser\ResponserInterface;
 use Tobento\Service\View\ViewInterface;
 
 /**
@@ -34,6 +32,7 @@ use Tobento\Service\View\ViewInterface;
 class BlockResourceEditor extends AbstractField
 {
     use \Tobento\App\Logging\LoggerTrait;
+    use CreatesUneditableBlocks;
     
     /**
      * @var string
@@ -74,6 +73,7 @@ class BlockResourceEditor extends AbstractField
         $this->label = $label;
         $this->process('create', [$this, 'processCreate']);
         $this->process('edit', [$this, 'processEdit']);
+        $this->process('show', [$this, 'processShowBlocks']);
         $this->process('copy', [$this, 'processCopy']);
         $this->process('store|update', [$this, 'processSave']);
         $this->process('stored', [$this, 'processStored']);
@@ -218,40 +218,14 @@ class BlockResourceEditor extends AbstractField
         $editor = $editors->get($field->getEditorName());
         $attributes = $field->getAttributes();
         
-        // Restore block IDs from input (after validation error e.g.)
-        $inputBlocks = [];
-
-        foreach ($action->getInput()->get($field->name(), []) as $blocks) {
-            if (!is_string($blocks)) {
-                continue;
-            }
-
-            try {
-                $decoded = json_decode($blocks, true, 512, JSON_THROW_ON_ERROR);
-            } catch (JsonException $e) {
-                $decoded = null;
-            }
-
-            if (is_array($decoded)) {
-                $inputBlocks = array_merge($inputBlocks, $decoded);
-            }
-        }
-
-        $ids = [];
-
-        foreach ($inputBlocks as $inputBlock) {
-            if (isset($inputBlock['id']) && is_numeric($inputBlock['id'])) {
-                $ids[] = (string) $inputBlock['id'];
-            }
-        }
+        // The view renders the editor with the resource id of the field,
+        // so blocks added in the form get a temporary id, moved to the stored entity on storing.
+        // Also used by the copy action restoring the blocks after a validation error,
+        // so blocks added in the copy form do not get the original's resource id:
+        $field->resourceId(sprintf('tmp:%s', time()));
         
-        $blocks = [];
-        
-        if (!empty($ids)) {
-            /** @var \Tobento\Service\Storage\ItemsInterface $items */
-            $items = $editor->getBlockRepository()->findByIds(...$ids);
-            $blocks = $items->all();
-        }
+        // Restore the blocks from the input, after a validation error e.g.:
+        $blocks = $this->findInputBlocks($action, $field, $editor);
         
         // Blocks by position:
         $blocksByPosition = [];
@@ -293,9 +267,19 @@ class BlockResourceEditor extends AbstractField
         $attributes = $field->getAttributes();
         $resourceId = $this->resolveResourceId($action, $field);
         
-        $blocks = $editor->getBlockRepository()->findAllByResource(
-            new Resource(id: $resourceId, group: $field->getResourceGroup())
-        );
+        // The view renders the editor with the resource id of the field:
+        $field->resourceId($resourceId);
+        
+        if ($action->getInput()->has($field->name())) {
+            // Restore the blocks from the input, after a validation error e.g.:
+            $blocks = $this->findInputBlocks($action, $field, $editor);
+        } else {
+            // Without pending blocks, as they are not saved yet or removed:
+            $blocks = $editor->getBlockRepository()
+                ->findAllByResource(new Resource(id: $resourceId, group: $field->getResourceGroup()))
+                ->withoutPending()
+                ->all();
+        }
         
         // Blocks by position:
         $blocksByPosition = [];
@@ -324,6 +308,8 @@ class BlockResourceEditor extends AbstractField
      * @param ActionInterface $action
      * @param BlockResourceEditor $field
      * @param ViewInterface $view
+     * @param EditorsInterface $editors
+     * @param BlockCopierInterface $copier
      * @return void
      * @psalm-suppress UndefinedInterfaceMethod
      */
@@ -332,6 +318,7 @@ class BlockResourceEditor extends AbstractField
         BlockResourceEditor $field,
         ViewInterface $view,
         EditorsInterface $editors,
+        BlockCopierInterface $copier,
     ): void {
         
         if (!empty($action->getInput()->get($field->name(), []))) {
@@ -345,72 +332,30 @@ class BlockResourceEditor extends AbstractField
         }
         
         $editor = $editors->get($field->getEditorName());
-        $repo = $editor->getBlockRepository();
         $attributes = $field->getAttributes();
-
-        // Resolve temporary resource id for COPY
+        
+        // The entity's own resource positioned blocks, without the shared and pending blocks:
         $resourceId = $this->resolveResourceId($action, $field);
-        $resource = new Resource(id: $resourceId, group: $field->getResourceGroup());
-
-        // Load original blocks from resource
-        $originalBlocks = $repo->findAllByResource($resource);
         
-        $container = $action->container();
-        $app = $container->get(AppInterface::class);
-        $requester = $container->get(RequesterInterface::class);
-        $responser = $container->get(ResponserInterface::class);
-
-        // Prepare controller with editor context
-        $blockEditorController = $app->make(BlockEditorController::class, [
-            'requester' => new Requester(
-                $requester->request()->withQueryParams(['editor' => $editor->name()])
-            ),
-        ]);
-
-        $blocks = [];
+        $originalBlocks = $editor->getBlockRepository()
+            ->findAllByResource(new Resource(id: $resourceId, group: $field->getResourceGroup()))
+            ->withoutPending()
+            ->position('resource')
+            ->filter(fn (BlockEntityInterface $block): bool => $block->resourceId() === $resourceId);
         
+        // Copy them into new pending blocks with a temporary resource id,
+        // moved to the stored entity on storing:
         $tmpResourceId = sprintf('tmp:%s', time());
         
-        foreach ($originalBlocks as $orig) {
-
-            // only copy resource positioned blocks:
-            if (!str_starts_with($orig->position(), 'resource')) {
-                continue;
-            }
-            
-            // Convert entity to array
-            $block = $orig->toArray();
-
-            unset($block['id'], $block['created_at']);
-            $block['status'] = 'pending';
-            $block['resource_id'] = $tmpResourceId;
-            $block['position'] = $orig->position();
-
-            // Fake POST request
-            $request = $requester->request()
-                ->withMethod('POST')
-                ->withParsedBody(['block' => $block]);
-
-            try {
-                $response = $app->call(
-                    [$blockEditorController, 'storeBlock'],
-                    [
-                        'requester' => new Requester($request),
-                        'responser' => $responser,
-                    ]
-                );
-
-                $payload = json_decode((string)$response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-                $blocks[] = $repo->createEntity($payload['block']);
-
-            } catch (Throwable $e) {
-                $this->getLogger()->error(
-                    message: 'Failed to copy resource block',
-                    context: ['block' => $block, 'exception' => $e],
-                );
-                continue;
-            }
-        }
+        $blocks = $copier->copy(
+            editor: $editor,
+            blocks: $originalBlocks,
+            attributes: ['resource_id' => $tmpResourceId],
+        )->all();
+        
+        // The view renders the editor with the resource id of the field,
+        // so blocks added in the copy form get the temporary id too:
+        $field->resourceId($tmpResourceId);
 
         // Sort blocks for UI
         usort($blocks, fn($a, $b) => $a->sortorder() <=> $b->sortorder());
@@ -437,6 +382,48 @@ class BlockResourceEditor extends AbstractField
     }
     
     /**
+     * Processes the show action, rendering the blocks of the entity read-only.
+     *
+     * @param ActionInterface $action
+     * @param BlockResourceEditor $field
+     * @param ViewInterface $view
+     * @param EditorsInterface $editors
+     * @return void
+     */
+    public function processShowBlocks(
+        ActionInterface $action,
+        BlockResourceEditor $field,
+        ViewInterface $view,
+        EditorsInterface $editors,
+    ): void {
+        $editor = $editors->get($field->getEditorName());
+        $resourceId = $this->resolveResourceId($action, $field);
+        
+        // Without pending blocks, as they are not saved yet or removed:
+        $blocks = $editor->getBlockRepository()
+            ->findAllByResource(new Resource(id: $resourceId, group: $field->getResourceGroup()))
+            ->withoutPending();
+        
+        $blocksByPosition = [];
+        
+        foreach ($field->getBlockPositions() as $position) {
+            $blocksByPosition[$position] = $this->createUneditableBlocks(
+                $editor,
+                $blocks->filter(fn (BlockEntityInterface $block): bool => $block->position() === $position),
+            );
+        }
+        
+        $field->html($view->render(
+            view: 'block/crud/field/show/block-resource',
+            data: [
+                'field' => $field,
+                'positions' => $field->getBlockPositions(),
+                'blocksByPosition' => $blocksByPosition,
+            ],
+        ));
+    }
+    
+    /**
      * Processes the save action.
      *
      * @param ActionInterface $action
@@ -452,7 +439,17 @@ class BlockResourceEditor extends AbstractField
         EditorsInterface $editors,
     ): void {
         $editor = $editors->get($field->getEditorName());
+        $hasInput = $input->has($field->name());
         $inputBlocks = [];
+        
+        // On update, the input blocks belong to the entity, e.g. copied blocks with a temporary resource id:
+        $attributes = ['status' => 'active'];
+        $resourceId = null;
+        
+        if (!empty($field->entity()->id())) {
+            $resourceId = $this->resolveResourceId($action, $field);
+            $attributes['resource_id'] = $resourceId;
+        }
                 
         foreach($input->get($field->name(), []) as $blocks) {
             if (!is_string($blocks)) {
@@ -481,9 +478,10 @@ class BlockResourceEditor extends AbstractField
             }
             
             try {
-                $updatedBlock = $editor->getBlockRepository()->updateById(id: (string)$blockId, attributes: [
-                    'status' => 'active',
-                ]);
+                $updatedBlock = $editor->getBlockRepository()->updateById(
+                    id: (string)$blockId,
+                    attributes: $attributes,
+                );
                 
                 // only store resource positioned blocks:
                 if (str_starts_with($updatedBlock->position(), 'resource')) {
@@ -491,6 +489,31 @@ class BlockResourceEditor extends AbstractField
                 }
             } catch (Throwable $e) {
                 //
+            }
+        }
+        
+        // Set the entity's resource positioned blocks no longer in the input pending, so they get purged,
+        // e.g. blocks removed in the form or the old blocks of an entity getting copied blocks:
+        if ($hasInput && is_string($resourceId)) {
+            $inputIds = array_column($updatedBlocks, 'id');
+            
+            $removedBlocks = $editor->getBlockRepository()
+                ->findAllByResource(new Resource(id: $resourceId, group: $field->getResourceGroup()))
+                ->withoutPending()
+                ->position('resource')
+                ->filter(fn (BlockEntityInterface $block): bool =>
+                    $block->resourceId() === $resourceId
+                    && !in_array($block->id(), $inputIds)
+                );
+            
+            foreach ($removedBlocks as $block) {
+                try {
+                    $editor->getBlockRepository()->updateById(id: (string)$block->id(), attributes: [
+                        'status' => 'pending',
+                    ]);
+                } catch (Throwable $e) {
+                    //
+                }
             }
         }
         
@@ -513,18 +536,21 @@ class BlockResourceEditor extends AbstractField
     ): void {
         $blocks = $input->get($field->name(), []);
         
-        if (empty($blocks)) {
+        if (!is_array($blocks) || empty($blocks)) {
             return;
         }
         
-        $tmpResourceId = null;
+        // The input blocks belong to the stored entity, whatever resource id they have,
+        // e.g. the temporary id of created or copied blocks:
+        $ids = [];
         
         foreach($blocks as $block) {
-            $tmpResourceId = $block['resource_id'] ?? null;
-            break;
+            if (is_array($block) && is_numeric($block['id'] ?? null)) {
+                $ids[] = $block['id'];
+            }
         }
         
-        if (empty($tmpResourceId)) {
+        if (empty($ids)) {
             return;
         }
         
@@ -534,7 +560,7 @@ class BlockResourceEditor extends AbstractField
         try {
             $editor->getBlockRepository()->update(
                 where: [
-                    'resource_id' => $tmpResourceId,
+                    'id' => ['in' => $ids],
                     'resource_group' => $field->getResourceGroup(),
                 ],
                 attributes: [
@@ -577,6 +603,54 @@ class BlockResourceEditor extends AbstractField
     }
     
     /**
+     * Returns the blocks of the block ids in the input, e.g. to restore them after a validation error.
+     *
+     * @param ActionInterface $action
+     * @param BlockResourceEditor $field
+     * @param EditorInterface $editor
+     * @return array<int, BlockEntityInterface>
+     */
+    protected function findInputBlocks(
+        ActionInterface $action,
+        BlockResourceEditor $field,
+        EditorInterface $editor,
+    ): array {
+        $inputBlocks = [];
+
+        foreach ($action->getInput()->get($field->name(), []) as $blocks) {
+            if (!is_string($blocks)) {
+                continue;
+            }
+
+            try {
+                $decoded = json_decode($blocks, true, 512, JSON_THROW_ON_ERROR);
+            } catch (JsonException $e) {
+                $decoded = null;
+            }
+
+            if (is_array($decoded)) {
+                $inputBlocks = array_merge($inputBlocks, $decoded);
+            }
+        }
+
+        $ids = [];
+
+        foreach ($inputBlocks as $inputBlock) {
+            if (isset($inputBlock['id']) && is_numeric($inputBlock['id'])) {
+                $ids[] = (string) $inputBlock['id'];
+            }
+        }
+        
+        if (empty($ids)) {
+            return [];
+        }
+        
+        /** @var \Tobento\Service\Storage\ItemsInterface $items */
+        $items = $editor->getBlockRepository()->findByIds(...$ids);
+        return $items->all();
+    }
+    
+    /**
      * Set if the attribute is translatable.
      *
      * @param bool $translatable
@@ -598,11 +672,12 @@ class BlockResourceEditor extends AbstractField
         ActionInterface $action,
         BlockResourceEditor $field,
     ): string {
-        $resourceId = $field->getResourceId();
-        
-        if (in_array($action->name(), ['create'])) {
-            $resourceId = sprintf('tmp:%s', time());
+        // On create, the entity has no id yet, so a custom resource id is not called:
+        if ($action->name() === 'create') {
+            return sprintf('tmp:%s', time());
         }
+        
+        $resourceId = $field->getResourceId();
         
         if (is_callable($resourceId)) {
             $resourceId = call_user_func($resourceId, $field->entity(), $action);
@@ -612,8 +687,8 @@ class BlockResourceEditor extends AbstractField
             $resourceId = sprintf('%s:%s', $action->controller()->resourceName(), $field->entity()->id());
         }
         
-        $field->resourceId($resourceId);
-        
+        // Not set on the field, as the field may be used by several actions of a request,
+        // e.g. approving a revision updates the original and deletes the revision:
         return is_string($resourceId) ? $resourceId : '';
     }
 }
