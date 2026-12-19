@@ -55,6 +55,9 @@ Editing blocks is kept simple having clients in minds. Furthermore, blocks use C
     - [Deleting Generated Pictures](#deleting-generated-pictures)
     - [Console](#console)
         - [Purge Blocks Command](#purge-blocks-command)
+    - [Block Repository](#block-repository)
+        - [Block Entities](#block-entities)
+    - [Block Copier](#block-copier)
     - [Learn More](#learn-more)
         - [Creating Custom Editor](#creating-custom-editor)
         - [Adding Blocks Using Editor Factories](#adding-blocks-using-editor-factories)
@@ -349,7 +352,13 @@ See also: **[Owner Configurator](#owner-configurator)** for detailed ownership r
 
 **Workflow**
 
-Blocks will be stored using the block repository with a ```pending``` status when a CRUD resource has not been saved. Once the CRUD resource is saved, the status will be changed to ```active```. When a CRUD resource gets deleted, the status will be changed back to ```pending```. In addition, blocks will be stored in JSON format in the specified CRUD BlockEditor field.
+Blocks will be stored using the block repository with a ```pending``` status when a CRUD resource has not been saved. Once the CRUD resource is saved, the status will be changed to ```active```. Blocks removed from the field are set back to ```pending``` when the CRUD resource is updated. When a CRUD resource gets deleted, the status will be changed back to ```pending``` too. In addition, blocks will be stored in JSON format in the specified CRUD BlockEditor field.
+
+If the form fails validation, the blocks of the submitted form are restored, including blocks not saved yet.
+
+When copying a CRUD resource, its blocks are copied using the [block copier](#block-copier). The copies stay ```pending``` until the copy gets saved.
+
+The show action renders the stored blocks read-only, without any editor.
 
 To clean ```pending``` blocks consider using the [Purge Blocks Command](#purge-blocks-command).
 
@@ -374,6 +383,8 @@ foreach($storedBlocks as $block) {
 
 echo $html;
 ```
+
+If you use the [App Renderable](https://github.com/tobento-ch/app-renderable), you may render the stored blocks with the [blocks renderable](https://github.com/tobento-ch/app-renderable#blocks) instead, by mapping the attribute storing the blocks to the `blocks` type.
 
 ## Block Views Editor Middleware
 
@@ -460,6 +471,8 @@ Views starting with ```blocks.resource``` are specific to its defined resource ,
 </html>
 ```
 
+Only blocks not ```pending``` are rendered, as ```pending``` blocks are either not saved yet or removed.
+
 **Deleting Blocks**
 
 If your resource is a [App CRUD](https://github.com/tobento-ch/app-crud) being resolved by the slugs, you may use ```BlockResourceEditor::class``` field, which will delete blocks while deleting the field.
@@ -482,8 +495,10 @@ new BlockResourceEditor()
     // You may set a resource group:
     ->resourceGroup(name: 'main')
     
-    // You may disable blocks being editable as they are editable by the middleware:
-    ->editable(false) // default true
+    // By default, the field is shown on create only,
+    // as the blocks are edited on the page using the middleware.
+    // You may enable it to show the field on the edit form too:
+    ->editable(true) // default false
     
     // Customize or disable the position title:
     ->positionTitle(false) // disable title completely
@@ -495,9 +510,27 @@ new BlockResourceEditor()
     ->storable(true); // default false
 ```
 
+**Workflow**
+
+Blocks added on the create or copy form are stored ```pending``` with a temporary resource id. Once the CRUD resource is saved, the blocks get its resource id and the ```active``` status. Blocks removed on the edit form are set ```pending``` when the CRUD resource is updated. On validation errors, the blocks of the submitted form are restored.
+
+When copying a CRUD resource, only its own blocks of the ```resource``` positions are copied using the [block copier](#block-copier). Blocks shared by all resources, such as ```header``` or ```footer```, are not copied.
+
+The show action renders the blocks of each position read-only, without ```pending``` blocks.
+
 Otherwise, you will need to implement your own logic using the block repository.
 
 ## Available Blocks
+
+The blocks render with the javascript they need, but without any css, so you can style them as you like. The editor adds the css of the app for editing. On your pages, you may add it to your view:
+
+```php
+// Styles of all available blocks:
+$view->asset('assets/block/blocks.css');
+
+// Styles of the image gallery modal:
+$view->asset('assets/modal/modals.css');
+```
 
 ### Downloads Block
 
@@ -686,7 +719,9 @@ use Tobento\App\Block\Factory;
 
 ### Image Gallery Block
 
-This block lets you add multiple images to be displayed as a gallery. Clicking on an image opens up a modal with bigger sized images.
+This block lets you add multiple images to be displayed as a gallery. Clicking on an image opens up a modal listing the images in a bigger size, starting with the clicked image. The modal has no previous and next buttons on purpose, as scrolling through the images is easier to use, especially on phones.
+
+On your pages, add the [modal css](#available-blocks) for the modal to be styled.
 
 ```php
 use Tobento\App\Block\Editable;
@@ -3063,6 +3098,109 @@ $schedule->task(
     // schedule task:
     ->cron(Generator::create()->daily())
 );
+```
+
+## Block Repository
+
+The block repository of an editor stores its blocks. Use the ```findAllByResource``` method to find the blocks of a resource, including the blocks shared by all resources of the same group, e.g. the ```header``` and ```footer``` blocks:
+
+```php
+use Tobento\App\Block\BlockEntitiesInterface;
+use Tobento\App\Block\EditorsInterface;
+use Tobento\App\Block\Resource;
+
+$editor = $app->get(EditorsInterface::class)->get(name: 'default');
+
+$blockEntities = $editor->getBlockRepository()->findAllByResource(
+    resource: new Resource(id: 'articles:1', group: 'main'),
+);
+
+var_dump($blockEntities instanceof BlockEntitiesInterface);
+// bool(true)
+```
+
+The returned [block entities](#block-entities) contain the ```pending``` blocks too. Use the ```withoutPending``` method to filter them out.
+
+### Block Entities
+
+```php
+use Tobento\App\Block\BlockEntityInterface;
+
+// Without pending blocks:
+$blockEntities = $blockEntities->withoutPending();
+
+// Blocks whose position starts with the given position,
+// e.g. the positions 'resource' and 'resource.header':
+$blockEntities = $blockEntities->position(position: 'resource');
+
+// Filter:
+$blockEntities = $blockEntities->filter(
+    callback: fn (BlockEntityInterface $blockEntity): bool => $blockEntity->type() === 'text',
+);
+
+// Sort:
+$blockEntities = $blockEntities->sort(
+    callback: fn (BlockEntityInterface $a, BlockEntityInterface $b): int => $a->sortorder() <=> $b->sortorder(),
+);
+
+// Map:
+$types = $blockEntities->map(
+    callback: fn (BlockEntityInterface $blockEntity): string => $blockEntity->type(),
+);
+
+// Get the first block or null:
+$blockEntity = $blockEntities->first();
+
+// Get all blocks:
+$blockEntitiesArray = $blockEntities->all();
+
+// Count:
+$count = $blockEntities->count();
+
+// Iterate:
+foreach ($blockEntities as $blockEntity) {
+    var_dump($blockEntity instanceof BlockEntityInterface);
+    // bool(true)
+}
+```
+
+Each method returning block entities returns a new instance.
+
+## Block Copier
+
+The block copier stores copies of blocks using the specified editor. Each copy gets a new id and the ```pending``` status. You may replace attributes of the copies, such as the resource id:
+
+```php
+use Tobento\App\Block\BlockCopierInterface;
+use Tobento\App\Block\BlockEntitiesInterface;
+use Tobento\App\Block\EditorsInterface;
+use Tobento\App\Block\Resource;
+
+$editor = $app->get(EditorsInterface::class)->get(name: 'default');
+
+$blockEntities = $editor->getBlockRepository()
+    ->findAllByResource(resource: new Resource(id: 'articles:1', group: 'main'))
+    ->withoutPending()
+    ->position(position: 'resource');
+
+$copiedBlockEntities = $app->get(BlockCopierInterface::class)->copy(
+    editor: $editor,
+    blocks: $blockEntities,
+    attributes: ['resource_id' => 'articles:2'],
+);
+
+var_dump($copiedBlockEntities instanceof BlockEntitiesInterface);
+// bool(true)
+```
+
+The blocks may be block entities or arrays of block data, such as the blocks stored by the [Crud Editor Field](#crud-editor-field). Blocks failing to be copied are skipped and logged.
+
+You may configure the implementation in the [Block Config](#block-config) file:
+
+```php
+'interfaces' => [
+    \Tobento\App\Block\BlockCopierInterface::class => \Tobento\App\Block\BlockCopier::class,
+],
 ```
 
 ## Learn More
