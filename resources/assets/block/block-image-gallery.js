@@ -20,7 +20,10 @@ const blockImageGallery = (function(window, document) {
             const modal = modals.get('block-image-gallery');
             const expandEl = modal.modalEl.querySelector('[data-gallery="expand"]');
             
-            if (expandEl) {
+            // The modal is shared by all galleries, so add the listener only once,
+            // otherwise the class gets toggled once per opened gallery:
+            if (expandEl && !expandEl.hasAttribute('data-gallery-expand-bound')) {
+                expandEl.setAttribute('data-gallery-expand-bound', '');
                 expandEl.addEventListener('click', (e) => {
                     modal.modalEl.querySelector('.modal-content').classList.toggle('modal-full');
                 });
