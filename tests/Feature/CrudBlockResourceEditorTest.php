@@ -46,6 +46,16 @@ class CrudBlockResourceEditorTest extends \Tobento\App\Crud\Testing\AbstractCrud
             ->assertBodyContains('Add Block');
     }
     
+    public function testCreateActionUsesTemporaryResourceId()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateCreateUri());
+        
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('tmp:');
+    }
+    
     public function testCreateActionRestoresBlocksAfterValidationError()
     {
         $http = $this->fakeHttp();
@@ -330,5 +340,320 @@ class CrudBlockResourceEditorTest extends \Tobento\App\Crud\Testing\AbstractCrud
 
         $this->assertSame('pending', $editor->getBlockRepository()->findById(1)->status());
         $this->assertSame('active', $editor->getBlockRepository()->findById(2)->status());
+    }
+    
+    public function testEditActionRestoresBlocksAfterValidationError()
+    {
+        $http = $this->fakeHttp();
+        $http->previousUri($this->generateEditUri(id: 1));
+        $http->request(method: 'PATCH', uri: $this->generateUpdateUri(id: 1))->body([
+            'title' => 'Foo<p>', // invalid
+            'slug' => 'foo',
+            'resource_blocks' => [json_encode([[
+                'id' => 1,
+                'resource_id' => 'articles:1',
+                'resource_group' => 'main',
+                'type' => 'text',
+                'position' => 'resource',
+            ]])],
+        ]);
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        // Simulate AJAX-created pending block
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+            'translation' => ['en' => 'Text Bar'],
+        ]);
+        
+        $http->followRedirects()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Bar');
+    }
+    
+    public function testEditActionDoesNotShowPendingBlocks()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateEditUri(id: 1));
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Active'],
+        ]);
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+            'translation' => ['en' => 'Text Pending'],
+        ]);
+        
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Active')
+            ->assertBodyNotContains('Text Pending');
+    }
+    
+    public function testStoreActionAssignsAllInputBlocksToEntity()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'POST', uri: $this->generateStoreUri())->body([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'resource_blocks' => [json_encode([
+                ['id' => 1, 'type' => 'text', 'position' => 'resource'],
+                ['id' => 2, 'type' => 'text', 'position' => 'resource'],
+            ])],
+        ]);
+        
+        $app = $this->bootingApp();
+        
+        // blocks with different temporary resource ids:
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'tmp:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+        ]);
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'tmp:2',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+        ]);
+        
+        $http->response()->assertStatus(302);
+        
+        $this->assertSame('articles:1', $editor->getBlockRepository()->findById(1)->resourceId());
+        $this->assertSame('articles:1', $editor->getBlockRepository()->findById(2)->resourceId());
+    }
+    
+    public function testUpdateActionAssignsInputBlocksToEntity()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'PATCH', uri: $this->generateUpdateUri(id: 1))->body([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'resource_blocks' => [json_encode([
+                ['id' => 1, 'type' => 'text', 'position' => 'resource'],
+            ])],
+        ]);
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        // e.g. a copied block:
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'tmp:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+        ]);
+        
+        $http->response()->assertStatus(302);
+        
+        $block = $editor->getBlockRepository()->findById(1);
+        $this->assertSame('articles:1', $block->resourceId());
+        $this->assertSame('active', $block->status());
+    }
+    
+    public function testUpdateActionSetsRemovedBlocksPending()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'PATCH', uri: $this->generateUpdateUri(id: 1))->body([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'resource_blocks' => [json_encode([
+                ['id' => 1, 'type' => 'text', 'position' => 'resource'],
+            ])],
+        ]);
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        
+        foreach (['articles:1', 'articles:1', '', 'articles:2'] as $resourceId) {
+            $editor->getBlockRepository()->create([
+                'type' => 'text',
+                'resource_id' => $resourceId,
+                'resource_group' => 'main',
+                'position' => 'resource',
+                'status' => 'active',
+            ]);
+        }
+        
+        $http->response()->assertStatus(302);
+        
+        $this->assertSame('active', $editor->getBlockRepository()->findById(1)->status());
+        // removed block of the entity:
+        $this->assertSame('pending', $editor->getBlockRepository()->findById(2)->status());
+        // shared block and block of another entity are kept:
+        $this->assertSame('active', $editor->getBlockRepository()->findById(3)->status());
+        $this->assertSame('active', $editor->getBlockRepository()->findById(4)->status());
+    }
+    
+    public function testCopyActionCopiesOnlyOwnBlocksWithTemporaryResourceId()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateCopyUri(id: 1));
+
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $repo = $editor->getBlockRepository();
+        
+        // own block:
+        $repo->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Own'],
+        ]);
+        // pending block:
+        $repo->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+            'translation' => ['en' => 'Text Pending'],
+        ]);
+        // shared block:
+        $repo->create([
+            'type' => 'text',
+            'resource_id' => '',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Shared'],
+        ]);
+
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Own')
+            ->assertBodyNotContains('Text Pending');
+
+        // only the own block is copied:
+        $this->assertSame(4, $repo->count());
+        
+        $copy = $repo->findById(4);
+        $this->assertSame('pending', $copy->status());
+        $this->assertTrue(str_starts_with($copy->resourceId() ?? '', 'tmp:'));
+    }
+
+    
+    public function testShowActionRendersBlocksReadOnly()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateShowUri(id: 1));
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Resource'],
+        ]);
+        
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('Position: resource') // custom title
+            ->assertBodyContains('Text Resource')
+            ->assertBodyNotContains('Add Block')
+            ->assertBodyNotContains('data-block-action');
+    }
+    
+    public function testShowActionDoesNotShowPendingBlocks()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateShowUri(id: 1));
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Active'],
+        ]);
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'pending',
+            'translation' => ['en' => 'Text Pending'],
+        ]);
+        
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Active')
+            ->assertBodyNotContains('Text Pending');
+    }
+    
+    public function testShowActionDoesNotShowBlocksOfOtherEntities()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateShowUri(id: 1));
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        $this->getCrudRepository()->create(['title' => 'Bar', 'slug' => 'bar']);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:1',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Foo'],
+        ]);
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'resource_id' => 'articles:2',
+            'resource_group' => 'main',
+            'position' => 'resource',
+            'status' => 'active',
+            'translation' => ['en' => 'Text Bar'],
+        ]);
+        
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Foo')
+            ->assertBodyNotContains('Text Bar');
     }
 }
