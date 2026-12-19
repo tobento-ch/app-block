@@ -79,8 +79,10 @@ class BlockEditorController extends AbstractCrudController
         if (! $editors->has($editorName)) {
             throw new HttpException(
                 statusCode: 403,
-                message: $translator->trans('Editor :name not found.', [':name' => $editorName])
-            );
+                message: 'Editor :name not found.',
+            )->withMessageParams([
+                ':name' => $editorName,
+            ]);
         }
         
         $this->editor = $editors->get($editorName);
@@ -136,8 +138,10 @@ class BlockEditorController extends AbstractCrudController
         if (! $this->editor()->getEditableBlocks()->has($blockType)) {
             throw new HttpException(
                 statusCode: 403,
-                message: $this->translator->trans('Editable block :type not found.', [':type' => $blockType])
-            );
+                message: 'Editable block :type not found.',
+            )->withMessageParams([
+                ':type' => $blockType,
+            ]);
         }
 
         $block = $this->editor()->getEditableBlocks()->get($blockType);
@@ -270,8 +274,10 @@ class BlockEditorController extends AbstractCrudController
         if (! $this->editor->getEditableBlocks()->has($blockType)) {
             throw new HttpException(
                 statusCode: 422,
-                message: $this->translator->trans('Editable block :type not found.', [':type' => $blockType])
-            );
+                message: 'Editable block :type not found.',
+            )->withMessageParams([
+                ':type' => $blockType,
+            ]);
         }
         
         // Get the action:
@@ -359,8 +365,10 @@ class BlockEditorController extends AbstractCrudController
         if (! $this->editor()->getEditableBlocks()->has($blockType)) {
             throw new HttpException(
                 statusCode: 403,
-                message: $this->translator->trans('Editable block :type not found.', [':type' => $blockType])
-            );
+                message: 'Editable block :type not found.',
+            )->withMessageParams([
+                ':type' => $blockType,
+            ]);
         }
         
         // Get the action:
@@ -432,8 +440,10 @@ class BlockEditorController extends AbstractCrudController
         if (! $this->editor()->getEditableBlocks()->has($blockType)) {
             throw new HttpException(
                 statusCode: 422,
-                message: $this->translator->trans('Editable block :type not found.', [':type' => $blockType])
-            );
+                message: 'Editable block :type not found.',
+            )->withMessageParams([
+                ':type' => $blockType,
+            ]);
         }
         
         $editableBlock = $this->editor()->getEditableBlocks()->get($blockType);
@@ -542,8 +552,10 @@ class BlockEditorController extends AbstractCrudController
         if (! $this->editor()->getEditableBlocks()->has($blockType)) {
             throw new HttpException(
                 statusCode: 422,
-                message: $this->translator->trans('Editable block :type not found.', [':type' => $blockType])
-            );
+                message: 'Editable block :type not found.',
+            )->withMessageParams([
+                ':type' => $blockType,
+            ]);
         }
         
         // Get the action:
