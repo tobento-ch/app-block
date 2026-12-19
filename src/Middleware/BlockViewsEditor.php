@@ -93,7 +93,9 @@ class BlockViewsEditor implements MiddlewareInterface
     public function createEditableViewBlocks(ResourceInterface $resource): void
     {
         $editor = $this->editors->get($this->editorName);
-        $blocks = $editor->getBlockRepository()->findAllByResource($resource);
+        
+        // Without pending blocks, as they are not saved yet or removed:
+        $blocks = $editor->getBlockRepository()->findAllByResource($resource)->withoutPending();
         
         // Blocks by position:
         $blocksByPosition = [];
@@ -132,7 +134,9 @@ class BlockViewsEditor implements MiddlewareInterface
     public function createViewBlocks(ResourceInterface $resource): void
     {
         $editor = $this->editors->get($this->editorName);
-        $blocks = $editor->getBlockRepository()->findAllByResource($resource);
+        
+        // Without pending blocks, as they are not saved yet or removed:
+        $blocks = $editor->getBlockRepository()->findAllByResource($resource)->withoutPending();
         
         $blocksByPosition = [];
         $locale = $editor->locale();
