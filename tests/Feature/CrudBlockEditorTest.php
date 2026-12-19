@@ -265,4 +265,116 @@ class CrudBlockEditorTest extends \Tobento\App\Crud\Testing\AbstractCrudTestCase
 
         $this->assertSame('articles', $field->getBlocksOwner());
     }
+    
+    public function testEditActionRestoresBlocksAfterValidationError()
+    {
+        $http = $this->fakeHttp();
+        $http->previousUri($this->generateEditUri(id: 1));
+        $http->request(method: 'PATCH', uri: $this->generateUpdateUri(id: 1))->body([
+            'title' => 'Foo<p>', // causes validation error as no htmlclean rule
+            'slug' => 'foo',
+            'blocks' => json_encode([[
+                'id' => 1,
+                'type' => 'text',
+                'position' => 'resource',
+            ]]),
+        ]);
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create(['title' => 'Foo', 'slug' => 'foo']);
+        
+        // create block which is done by AJAX:
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create([
+            'type' => 'text',
+            'position' => 'resource',
+            'status' => 'pending',
+            'translation' => ['en' => 'Text Bar'],
+        ]);
+        
+        $http->followRedirects()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Bar');
+    }
+    
+    public function testUpdateActionSetsRemovedBlocksPending()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'PATCH', uri: $this->generateUpdateUri(id: 1))->body([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'blocks' => json_encode([[
+                'id' => 1,
+                'type' => 'text',
+                'position' => 'resource',
+            ]]),
+        ]);
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'blocks' => [
+                ['id' => 1, 'type' => 'text', 'status' => 'active', 'position' => 'resource'],
+                ['id' => 2, 'type' => 'text', 'status' => 'active', 'position' => 'resource'],
+            ],
+        ]);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create(['type' => 'text', 'position' => 'resource', 'status' => 'active']);
+        $editor->getBlockRepository()->create(['type' => 'text', 'position' => 'resource', 'status' => 'active']);
+        
+        $http->response()->assertStatus(302);
+        
+        $this->assertSame('active', $editor->getBlockRepository()->findById(1)->status());
+        $this->assertSame('pending', $editor->getBlockRepository()->findById(2)->status());
+        $this->assertSame(1, count($this->getCrudRepository()->findById(1)->get('blocks')));
+    }
+    
+    public function testUpdateActionKeepsBlocksIfInputHasNoBlocks()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'PATCH', uri: $this->generateUpdateUri(id: 1))->body([
+            'title' => 'Foo',
+            'slug' => 'foo',
+        ]);
+        
+        $app = $this->bootingApp();
+        $this->getCrudRepository()->create([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'blocks' => [
+                ['id' => 1, 'type' => 'text', 'status' => 'active', 'position' => 'resource'],
+            ],
+        ]);
+        
+        $editor = $app->get(EditorsInterface::class)->get('default');
+        $editor->getBlockRepository()->create(['type' => 'text', 'position' => 'resource', 'status' => 'active']);
+        
+        $http->response()->assertStatus(302);
+        
+        $this->assertSame('active', $editor->getBlockRepository()->findById(1)->status());
+    }
+
+    
+    public function testShowActionRendersBlocksReadOnly()
+    {
+        $http = $this->fakeHttp();
+        $http->request(method: 'GET', uri: $this->generateShowUri(id: 1));
+        
+        $this->bootingApp();
+        $this->getCrudRepository()->create([
+            'title' => 'Foo',
+            'slug' => 'foo',
+            'blocks' => [
+                ['id' => 1, 'type' => 'text', 'status' => 'active', 'position' => 'resource', 'translation' => ['en' => 'Text Resource']],
+            ],
+        ]);
+        
+        $http->response()
+            ->assertStatus(200)
+            ->assertBodyContains('Text Resource')
+            ->assertBodyNotContains('Add Block')
+            ->assertBodyNotContains('data-block-action');
+    }
 }
