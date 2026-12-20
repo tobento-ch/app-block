@@ -22,14 +22,17 @@ use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\EditorsInterface;
 use Tobento\App\Block\Resource;
 use Tobento\App\Crud\Action\ActionInterface;
+use Tobento\App\Crud\Entity\EntityInterface;
 use Tobento\App\Crud\Field\AbstractField;
+use Tobento\App\Crud\Field\ExportableFieldInterface;
+use Tobento\App\Crud\Field\ImportableFieldInterface;
 use Tobento\App\Crud\Input\InputInterface;
 use Tobento\Service\View\ViewInterface;
 
 /**
  * BlockResourceEditor
  */
-class BlockResourceEditor extends AbstractField
+class BlockResourceEditor extends AbstractField implements ExportableFieldInterface, ImportableFieldInterface
 {
     use \Tobento\App\Logging\LoggerTrait;
     use CreatesUneditableBlocks;
@@ -648,6 +651,101 @@ class BlockResourceEditor extends AbstractField
         /** @var \Tobento\Service\Storage\ItemsInterface $items */
         $items = $editor->getBlockRepository()->findByIds(...$ids);
         return $items->all();
+    }
+    
+    /**
+     * Returns the value of the entity for an export file: the own resource positioned blocks of the entity
+     * by position, e.g. ['resource' => [...]], not the shared and pending blocks.
+     *
+     * @param EntityInterface $entity
+     * @param ActionInterface $action
+     * @return mixed
+     */
+    public function exportValue(EntityInterface $entity, ActionInterface $action): mixed
+    {
+        // the resource id is resolved from the entity of the field:
+        $field = clone $this;
+        $field->setEntity($entity);
+        $resourceId = $this->resolveResourceId($action, $field);
+        
+        $editor = $action->container()->get(EditorsInterface::class)->get($this->getEditorName());
+        
+        $blocks = $editor->getBlockRepository()
+            ->findAllByResource(new Resource(id: $resourceId, group: $this->getResourceGroup()))
+            ->withoutPending()
+            ->filter(fn (BlockEntityInterface $block): bool =>
+                $block->resourceId() === $resourceId
+                && str_starts_with($block->position(), 'resource')
+            );
+        
+        $value = [];
+        
+        foreach ($blocks as $block) {
+            $value[$block->position()][] = $block->toArray();
+        }
+        
+        return $value;
+    }
+    
+    /**
+     * Returns the input of the field for the imported blocks by position:
+     * the new pending blocks created from the data with a temporary resource id,
+     * moved to the entity by processSave() or processStored().
+     *
+     * @param mixed $value
+     * @param ActionInterface $action
+     * @return mixed
+     */
+    public function importInput(mixed $value, ActionInterface $action): mixed
+    {
+        $container = $action->container();
+        $editor = $container->get(EditorsInterface::class)->get($this->getEditorName());
+        $copier = $container->get(BlockCopierInterface::class);
+        $tmpResourceId = sprintf('tmp:%s', time());
+        $input = [];
+        
+        foreach ($this->decodeImportValue($value) as $position => $blocks) {
+            // only the own resource positioned blocks, like processCopy():
+            if (!is_string($position) || !str_starts_with($position, 'resource') || !is_array($blocks)) {
+                continue;
+            }
+            
+            // new blocks from the data, never the ids of the file, as they belong to the exporting app:
+            $copies = $copier->copy(editor: $editor, blocks: $blocks, attributes: [
+                'resource_id' => $tmpResourceId,
+                'position' => $position,
+            ]);
+            
+            $input[$position] = json_encode(array_map(
+                static fn (BlockEntityInterface $block): array => $block->toArray(),
+                $copies->all(),
+            ));
+        }
+        
+        return $input;
+    }
+
+    /**
+     * Returns the decoded blocks of an imported value: an array from a json or ndjson file, a json string from a csv cell.
+     *
+     * @param mixed $value
+     * @return array
+     */
+    protected function decodeImportValue(mixed $value): array
+    {
+        if (is_string($value)) {
+            if (trim($value) === '') {
+                return [];
+            }
+            
+            try {
+                $value = json_decode($value, true, 512, JSON_THROW_ON_ERROR);
+            } catch (JsonException $e) {
+                return [];
+            }
+        }
+        
+        return is_array($value) ? $value : [];
     }
     
     /**
