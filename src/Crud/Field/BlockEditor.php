@@ -20,14 +20,17 @@ use Tobento\App\Block\BlockEntityInterface;
 use Tobento\App\Block\EditorInterface;
 use Tobento\App\Block\EditorsInterface;
 use Tobento\App\Crud\Action\ActionInterface;
+use Tobento\App\Crud\Entity\EntityInterface;
 use Tobento\App\Crud\Field\AbstractField;
+use Tobento\App\Crud\Field\ExportableFieldInterface;
+use Tobento\App\Crud\Field\ImportableFieldInterface;
 use Tobento\App\Crud\Input\InputInterface;
 use Tobento\Service\View\ViewInterface;
 
 /**
  * BlockEditor
  */
-class BlockEditor extends AbstractField
+class BlockEditor extends AbstractField implements ExportableFieldInterface, ImportableFieldInterface
 {
     use \Tobento\App\Logging\LoggerTrait;
     use CreatesUneditableBlocks;
@@ -408,6 +411,73 @@ class BlockEditor extends AbstractField
                 //
             }
         }
+    }
+    
+    /**
+     * Returns the value of the entity for an export file: the stored block data.
+     * The ids of the blocks are not used on import, new blocks are created from the data.
+     *
+     * @param EntityInterface $entity
+     * @param ActionInterface $action
+     * @return mixed
+     */
+    public function exportValue(EntityInterface $entity, ActionInterface $action): mixed
+    {
+        $blocks = $entity->get($this->name(), []);
+        
+        return is_array($blocks) ? $blocks : [];
+    }
+    
+    /**
+     * Returns the input of the field for the imported block data:
+     * the new pending blocks created from the data, set active by processSave().
+     *
+     * @param mixed $value
+     * @param ActionInterface $action
+     * @return mixed
+     */
+    public function importInput(mixed $value, ActionInterface $action): mixed
+    {
+        $blocks = $this->decodeImportValue($value);
+        
+        // no blocks, so processSave() sets the blocks of the entity pending:
+        if (empty($blocks)) {
+            return '[]';
+        }
+        
+        $container = $action->container();
+        $editor = $container->get(EditorsInterface::class)->get($this->getEditorName());
+        
+        // new blocks from the data, never the ids of the file, as they belong to the exporting app:
+        $copies = $container->get(BlockCopierInterface::class)->copy(editor: $editor, blocks: $blocks);
+        
+        return json_encode(array_map(
+            static fn (BlockEntityInterface $block): array => $block->toArray(),
+            $copies->all(),
+        ));
+    }
+
+    /**
+     * Returns the decoded blocks of an imported value: an array from a json or ndjson file, a json string from a csv cell.
+     *
+     * @param mixed $value
+     * @return array
+     */
+    protected function decodeImportValue(mixed $value): array
+    {
+        if (is_string($value)) {
+            if (trim($value) === '') {
+                return [];
+            }
+            
+            try {
+                $value = json_decode($value, true, 512, JSON_THROW_ON_ERROR);
+            } catch (JsonException $e) {
+                return [];
+            }
+        }
+        
+        return is_array($value) ? $value : [];
     }
     
     /**
