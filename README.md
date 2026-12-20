@@ -362,6 +362,10 @@ The show action renders the stored blocks read-only, without any editor.
 
 To clean ```pending``` blocks consider using the [Purge Blocks Command](#purge-blocks-command).
 
+**Import And Export**
+
+The field implements the [import and export field](https://github.com/tobento-ch/app-crud#import-and-export-field) interfaces of the App CRUD. On export, the stored blocks are exported with their data. On import, the imported blocks are created as new ```pending``` blocks using the [block copier](#block-copier), so ids from another app are never used. Once the CRUD resource is saved, the blocks get the ```active``` status like any other blocks added on the form. The imported value may be an array of blocks or a JSON string, e.g. from a CSV file.
+
 **Render Blocks**
 
 There are many ways how to render the stored blocks. One way is to use the editors block factory to render the created blocks stored in your CRUD resource.
@@ -517,6 +521,8 @@ Blocks added on the create or copy form are stored ```pending``` with a temporar
 When copying a CRUD resource, only its own blocks of the ```resource``` positions are copied using the [block copier](#block-copier). Blocks shared by all resources, such as ```header``` or ```footer```, are not copied.
 
 The show action renders the blocks of each position read-only, without ```pending``` blocks.
+
+The field implements the [import and export field](https://github.com/tobento-ch/app-crud#import-and-export-field) interfaces of the App CRUD too. On export, the own blocks of the ```resource``` positions are exported grouped by position, without ```pending``` blocks and without blocks shared by all resources. On import, the blocks of each ```resource``` position are created as new ```pending``` blocks with a temporary resource id using the [block copier](#block-copier). Once the CRUD resource is saved, they replace its current blocks of that position.
 
 Otherwise, you will need to implement your own logic using the block repository.
 
