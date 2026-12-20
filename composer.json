@@ -1,6 +1,6 @@
 {
     "name": "tobento/app-block",
-    "version": "2.0.7",
+    "version": "2.0.8",
     "type": "library",
     "description": "App block editor.",
     "keywords": [
